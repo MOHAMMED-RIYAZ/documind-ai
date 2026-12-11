@@ -143,8 +143,9 @@ export function makeApp({db=openDb(),provider=createProvider(),extract=extractPd
     const startRevision=revision(user.id);
     const [query]=await provider.embed([question]);
     // The SQL owner condition is mandatory even for an explicit user-supplied list.
-    const rows=db.prepare("SELECT c.id,c.document_id AS documentId,d.name,d.version,c.page,c.text,c.vector FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.user_id=? AND d.model=?").all(user.id,provider.model) as (Omit<Evidence,"score">&{vector:string})[];
-    const evidence=rows.filter(r=>!ids||ids.includes(r.documentId)).map(({vector,...r})=>({...r,score:cosine(query,JSON.parse(vector))})).filter(r=>r.score>(provider.mode==="ai"?0.22:0.015)).sort((a,b)=>b.score-a.score).slice(0,8);
+    const scope=ids?" AND d.id IN ("+ids.map(()=>"?").join(",")+")":"";
+    const rows=db.prepare("SELECT c.id,c.document_id AS documentId,d.name,d.version,c.page,c.text,c.vector FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.user_id=? AND d.model=?"+scope).all(user.id,provider.model,...(ids||[])) as (Omit<Evidence,"score">&{vector:string})[];
+    const evidence=rows.map(({vector,...r})=>({...r,score:cosine(query,JSON.parse(vector))})).filter(r=>r.score>(provider.mode==="ai"?0.22:0.015)).sort((a,b)=>b.score-a.score).slice(0,8);
     const answer=await answerQuestion(provider,question,evidence);
     if(!sessionUser(req))throw new HttpError(401,"Session expired.");
     if(revision(user.id)!==startRevision)throw new HttpError(409,"Documents changed during the answer. Please ask again.");
