@@ -9,6 +9,7 @@ import {extractPdf,chunkPages} from "../src/pdf.js";
 
 const db=openDb(":memory:");
 delete process.env.OPENAI_API_KEY;
+process.env.AI_PROVIDER="local";
 const local=createProvider();
 let server:Server;
 let origin:string;

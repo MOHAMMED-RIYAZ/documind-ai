@@ -23,3 +23,6 @@ A second real failure appeared when running the production web server: Next.js a
 - Inspect the query/revision lifecycle and ensure you can explain why the SQL owner condition and revision check matter.
 - Never include a secret, real customer data, or private account details in commits or the demo.
 - Explain the use of AI transparently; the user should not claim AI work as unaided authorship.
+
+## Gemini upgrade
+The user requested Gemini generation/embeddings without an OpenAI key. ChatGPT implemented the REST adapter using Google's documented synchronous embedding and generation endpoints, added server-side env loading, blocked incompatible embedding model IDs, and wrote five additional tests using mocked Google HTTP responses. Existing UI and owner-scoped retrieval were preserved. The 17 tests and production build passed; live Google API responses and Docker execution were not tested. The user should personally verify live behavior with fictional PDFs and not claim the mocked tests represent live inference.

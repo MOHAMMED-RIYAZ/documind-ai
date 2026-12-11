@@ -6,7 +6,7 @@ import {randomUUID} from "node:crypto";
 import {openDb,transaction,type DB} from "./db.js";
 import {digest,getToken,hashPassword,newToken,verifyPassword} from "./security.js";
 import {chunkPages,extractPdf,type Page} from "./pdf.js";
-import {answerQuestion,cosine,createProvider,type Evidence,type Provider} from "./rag.js";
+import {answerQuestion,cosine,createProvider,ProviderError,type Evidence,type Provider} from "./rag.js";
 
 class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 type User={id:string;email:string;revision:number};
@@ -105,7 +105,7 @@ export function makeApp({db=openDb(),provider=createProvider(),extract=extractPd
     try{pages=await extract(req.file.buffer);}catch(e){throw new HttpError(422,e instanceof Error?e.message:"PDF extraction failed.");}
     const passages=chunkPages(pages);
     if(!passages.length||passages.length>1200)throw new HttpError(422,"PDF exceeds the 1,200 passage limit.");
-    const embeddings=await provider.embed(passages.map(p=>p.text));
+    const embeddings=await provider.embed(passages.map(p=>p.text),"document");
     if(embeddings.length!==passages.length || embeddings.some(v=>!Array.isArray(v)||!v.length||v.some(n=>!Number.isFinite(n))))throw new Error("Embedding response invalid.");
     const id=old?.id||randomUUID();
     transaction(db,()=>{
@@ -141,9 +141,12 @@ export function makeApp({db=openDb(),provider=createProvider(),extract=extractPd
     if(ids!==undefined&&(!Array.isArray(ids)||!ids.length||ids.length>30||ids.some(x=>typeof x!=="string")))throw new HttpError(400,"Select at least one valid document.");
     if(ids)for(const id of ids)own(id,user.id);
     const startRevision=revision(user.id);
-    const [query]=await provider.embed([question]);
     // The SQL owner condition is mandatory even for an explicit user-supplied list.
     const scope=ids?" AND d.id IN ("+ids.map(()=>"?").join(",")+")":"";
+    const selectedDocs=db.prepare("SELECT d.model FROM documents d WHERE d.user_id=?"+scope).all(user.id,...(ids||[])) as {model:string}[];
+    if(selectedDocs.some(d=>d.model!==provider.model))throw new HttpError(409,"Selected documents use a different embedding model. Replace them with the original PDFs to re-index, or select only compatible documents.");
+    const [query]=await provider.embed([question],"query");
+    if(!Array.isArray(query)||!query.length||query.some(n=>!Number.isFinite(n)))throw new ProviderError(503,"Query embedding response invalid.");
     const rows=db.prepare("SELECT c.id,c.document_id AS documentId,d.name,d.version,c.page,c.text,c.vector FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.user_id=? AND d.model=?"+scope).all(user.id,provider.model,...(ids||[])) as (Omit<Evidence,"score">&{vector:string})[];
     const evidence=rows.map(({vector,...r})=>({...r,score:cosine(query,JSON.parse(vector))})).filter(r=>r.score>(provider.mode==="ai"?0.22:0.015)).sort((a,b)=>b.score-a.score).slice(0,8);
     const answer=await answerQuestion(provider,question,evidence);
@@ -153,6 +156,7 @@ export function makeApp({db=openDb(),provider=createProvider(),extract=extractPd
   });
   app.use((_req,res)=>res.status(404).json({error:"Route not found."}));
   app.use((err:unknown,_req:Request,res:Response,_next:NextFunction)=>{
+    if(err instanceof ProviderError)return res.status(err.status).json({error:err.message});
     if(err instanceof HttpError)return res.status(err.status).json({error:err.message});
     if(err instanceof multer.MulterError)return res.status(400).json({error:err.code==="LIMIT_FILE_SIZE"?"PDF exceeds 20 MB.":"Invalid upload."});
     if(err instanceof SyntaxError)return res.status(400).json({error:"Invalid request body."});
