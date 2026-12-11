@@ -115,3 +115,53 @@ test("existing local document remains private and intact until explicitly replac
     assert.equal((db.prepare("SELECT COUNT(*) AS n FROM chunks").get() as {n:number}).n,0);
   }finally{await new Promise<void>(r=>server.close(()=>r()));db.close();}
 });
+
+test("broad and professional-experience summaries receive all short-document chunks, with page citations",async(t)=>{
+  const {selectEvidence,isSummary}=await import("../src/rag.js");
+  const rows=[{...evidence[0],vector:JSON.stringify(vector)},{...evidence[0],id:"chunk-2",page:2,text:"Developed REST APIs and React components.",vector:JSON.stringify(vector)},{...evidence[0],id:"chunk-3",page:3,text:"AWS Certified Developer Associate.",vector:JSON.stringify(vector)}];
+  for(const question of ["Summarize the main points","Summarize my professional experience in three points"]){
+    assert.equal(isSummary(question),true);
+    const selected=selectEvidence(rows,question,undefined,"ai");
+    assert.equal(selected.length,3);
+    const provider=configured();
+    t.mock.method(globalThis,"fetch",async(_url:string,init:RequestInit)=>{
+      const body=JSON.parse(String(init.body));
+      assert.equal(JSON.parse(body.contents[0].parts[0].text).evidence.length,3);
+      return response({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify({claims:[{text:"Developed REST APIs and React components.",sources:[{id:"chunk-2",quote:"Developed REST APIs and React components."}]}]})}]}}]});
+    });
+    const answer=await answerQuestion(provider,question,selected);assert.equal(answer.grounded,true);assert.equal(answer.citations[0].page,2);
+    t.mock.restoreAll();
+  }
+});
+test("hybrid retrieval rescues lexical matches and retains semantic matches; summary is bounded",async()=>{
+  const {selectEvidence}=await import("../src/rag.js");
+  const row={...evidence[0],text:"Experience developing REST APIs",vector:JSON.stringify([0,1])};
+  const semantic={...row,id:"semantic",text:"Implemented services",vector:JSON.stringify([1,0])};
+  const unrelated={...row,id:"unrelated",text:"Bananas",vector:JSON.stringify([0,1])};
+  const result=selectEvidence([row,semantic,unrelated],"REST APIs",[1,0],"ai");
+  assert.deepEqual(result.map(x=>x.id),["semantic","chunk-1"]);
+  const many=Array.from({length:100},(_,i)=>({...row,id:String(i),page:i+1,text:"a".repeat(1400)}));
+  const selected=selectEvidence(many,"Summarize the main points",undefined,"ai");
+  assert.ok(selected.reduce((n,r)=>n+r.text.length,0)<=24000);assert.equal(selected[0].page,1);assert.equal(selected.at(-1)?.page,100);
+});
+test("Gemini prompt distinguishes languages from frameworks and does not infer Java from Spring Boot",async(t)=>{
+  const provider=configured();
+  t.mock.method(globalThis,"fetch",async(_url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));const prompt=body.systemInstruction.parts[0].text;
+    assert.match(prompt,/distinguish programming languages/);assert.match(prompt,/never infer a programming language merely from a framework/);
+    return response({candidates:[{finishReason:"STOP",content:{parts:[{text:JSON.stringify({claims:[{text:"JavaScript",sources:[{id:"chunk-1",quote:"JavaScript, HTML, CSS and Spring Boot"}]}]})}]}}]});
+  });
+  const answer=await answerQuestion(provider,"What programming languages do I know?",[{...evidence[0],text:"JavaScript, HTML, CSS and Spring Boot"}]);
+  assert.equal(answer.grounded,true);assert.match(answer.answer,/JavaScript/);assert.doesNotMatch(answer.answer,/Spring Boot|HTML|CSS/);
+});
+test("temporary Gemini failures retry once, but quota and authentication do not retry",async(t)=>{
+  const provider=configured();let calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;return calls===1?response({},503):response({embeddings:[{values:vector}]});});
+  assert.equal((await provider.embed(["test"])).length,1);assert.equal(calls,2);
+  t.mock.restoreAll();calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;return response({},429);});
+  await assert.rejects(provider.embed(["test"]),/quota/);assert.equal(calls,1);
+  t.mock.restoreAll();calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;throw new Error("network failure");});
+  await assert.rejects(provider.embed(["test"]),/timed out/);assert.equal(calls,2);
+});

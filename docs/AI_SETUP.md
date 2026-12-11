@@ -26,3 +26,6 @@ A second real failure appeared when running the production web server: Next.js a
 
 ## Gemini upgrade
 The user requested Gemini generation/embeddings without an OpenAI key. ChatGPT implemented the REST adapter using Google's documented synchronous embedding and generation endpoints, added server-side env loading, blocked incompatible embedding model IDs, and wrote five additional tests using mocked Google HTTP responses. Existing UI and owner-scoped retrieval were preserved. The 17 tests and production build passed; live Google API responses and Docker execution were not tested. The user should personally verify live behavior with fictional PDFs and not claim the mocked tests represent live inference.
+
+## Retrieval reliability upgrade
+User-reported live resume testing showed failed broad summaries, framework/language confusion, and a temporary server error. AI-assisted changes included summary-specific bounded retrieval, hybrid ranking, explicit classification instructions, and bounded retry logic. The exact upstream cause was not independently established. Regression tests exercise the retrieval algorithm, mocked generation contract, and retry behavior; the candidate should repeat live tests with their own key and non-sensitive PDFs.

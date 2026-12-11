@@ -6,7 +6,7 @@ import {randomUUID} from "node:crypto";
 import {openDb,transaction,type DB} from "./db.js";
 import {digest,getToken,hashPassword,newToken,verifyPassword} from "./security.js";
 import {chunkPages,extractPdf,type Page} from "./pdf.js";
-import {answerQuestion,cosine,createProvider,ProviderError,type Evidence,type Provider} from "./rag.js";
+import {answerQuestion,isSummary,selectEvidence,createProvider,ProviderError,type Evidence,type Provider} from "./rag.js";
 
 class HttpError extends Error { constructor(public status:number,message:string){super(message);} }
 type User={id:string;email:string;revision:number};
@@ -145,10 +145,15 @@ export function makeApp({db=openDb(),provider=createProvider(),extract=extractPd
     const scope=ids?" AND d.id IN ("+ids.map(()=>"?").join(",")+")":"";
     const selectedDocs=db.prepare("SELECT d.model FROM documents d WHERE d.user_id=?"+scope).all(user.id,...(ids||[])) as {model:string}[];
     if(selectedDocs.some(d=>d.model!==provider.model))throw new HttpError(409,"Selected documents use a different embedding model. Replace them with the original PDFs to re-index, or select only compatible documents.");
-    const [query]=await provider.embed([question],"query");
-    if(!Array.isArray(query)||!query.length||query.some(n=>!Number.isFinite(n)))throw new ProviderError(503,"Query embedding response invalid.");
-    const rows=db.prepare("SELECT c.id,c.document_id AS documentId,d.name,d.version,c.page,c.text,c.vector FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.user_id=? AND d.model=?"+scope).all(user.id,provider.model,...(ids||[])) as (Omit<Evidence,"score">&{vector:string})[];
-    const evidence=rows.map(({vector,...r})=>({...r,score:cosine(query,JSON.parse(vector))})).filter(r=>r.score>(provider.mode==="ai"?0.22:0.015)).sort((a,b)=>b.score-a.score).slice(0,8);
+    let query:number[]|undefined;
+    if(selectedDocs.length&&!(provider.mode==="ai"&&isSummary(question))){
+      [query]=await provider.embed([question],"query");
+      if(!Array.isArray(query)||!query.length||query.some(n=>!Number.isFinite(n)))throw new ProviderError(503,"Query embedding response invalid.");
+    }
+    if(!sessionUser(req))throw new HttpError(401,"Session expired.");
+    if(revision(user.id)!==startRevision)throw new HttpError(409,"Documents changed during the answer. Please ask again.");
+    const rows=db.prepare("SELECT c.id,c.document_id AS documentId,d.name,d.version,c.page,c.text,c.vector FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.user_id=? AND d.model=?"+scope+" ORDER BY d.id,c.page,c.rowid").all(user.id,provider.model,...(ids||[])) as (Omit<Evidence,"score">&{vector:string})[];
+    const evidence=selectEvidence(rows,question,query,provider.mode);
     const answer=await answerQuestion(provider,question,evidence);
     if(!sessionUser(req))throw new HttpError(401,"Session expired.");
     if(revision(user.id)!==startRevision)throw new HttpError(409,"Documents changed during the answer. Please ask again.");
