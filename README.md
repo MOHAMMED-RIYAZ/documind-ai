@@ -147,3 +147,7 @@ compose.yaml    One command startup with persistent volume
 ## AI assistance
 
 AI tools were used during development as the brief permits. Refer to `docs/AI_SETUP.md` and `docs/DEMO_SCRIPT.md`. The take-home owner should personally run, test, understand and adapt this repository, and describe AI use honestly. Do not claim to have manually written AI-generated code or run tests that were not run.
+
+### Browser verification
+
+An actual Chromium session against the built application passed the full local-mode workflow: account registration, upload, page 1 and page 2 retrieval, source inspection, replacement from 24 to 28 days, unknown-question refusal, deletion, logout, and a second account with an empty workspace. Mobile layout was also inspected at 390px width. Screenshots in `docs/screenshots/` are captured from that running application, using fictional files and example.test accounts. Optional browser smoke script: with the built app running, install Playwright locally for testing (`npm install --no-save playwright`, then `npx playwright install chromium`) and run `node docs/tools/browser-smoke.mjs` from the repo root. The script creates new demo-only accounts on each run. The separate captioned demo video uses actual captured browser states; it is not a recording of live OpenAI calls.

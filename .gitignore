@@ -8,3 +8,5 @@ data/
 *.log
 coverage/
 playwright-report/
+
+browser-screenshots/
