@@ -1,6 +1,6 @@
 import express, {type Request, type Response, type NextFunction} from "express";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import {rateLimit} from "express-rate-limit";
 import multer from "multer";
 import {randomUUID} from "node:crypto";
 import {openDb,transaction,type DB} from "./db.js";

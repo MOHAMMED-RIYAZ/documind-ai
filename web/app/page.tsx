@@ -31,7 +31,24 @@ export default function Home(){
   const [user,setUser]=useState<User|null>(null),[loading,setLoading]=useState(true),[mode,setMode]=useState("extractive"),[model,setModel]=useState(""),[docs,setDocs]=useState<Doc[]>([]),[selected,setSelected]=useState<string|null>(null),[messages,setMessages]=useState<Message[]>([]),[question,setQuestion]=useState(""),[pending,setPending]=useState(false),[working,setWorking]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState(""),[mobile,setMobile]=useState(false),[replaceId,setReplaceId]=useState<string|null>(null),[confirmDelete,setConfirmDelete]=useState<Doc|null>(null);
   const fileRef=useRef<HTMLInputElement>(null),bottom=useRef<HTMLDivElement>(null);
   async function refresh(){const r=await api<{documents:Doc[];mode:string;model:string}>("/documents");setDocs(r.documents);setMode(r.mode);setModel(r.model);}
-  useEffect(()=>{api<{user:User;mode:string}>("/auth/me").then(r=>{setUser(r.user);setMode(r.mode);return refresh()}).catch(()=>{}).finally(()=>setLoading(false));},[]);
+  useEffect(()=>{api<{mode:string}>("/health").then(r=>setMode(r.mode)).catch(()=>{});api<{user:User;mode:string}>("/auth/me").then(r=>{setUser(r.user);setMode(r.mode);return refresh()}).catch(()=>{}).finally(()=>setLoading(false));},[]);
+  useEffect(()=>{
+    if(!user||pending||working)return;
+    let alive=true;
+    async function sync(){
+      try{
+        const r=await api<{documents:Doc[];mode:string;model:string}>("/documents");
+        if(!alive)return;
+        const signature=(d:Doc[])=>d.map(x=>x.id+":"+x.version+":"+x.updated_at).sort().join("|");
+        if(signature(r.documents)!==signature(docs)){
+          setDocs(r.documents);setMode(r.mode);setModel(r.model);setMessages([]);setSelected(prev=>r.documents.some(d=>d.id===prev)?prev:null);setNotice("Workspace changed. Chat cleared to prevent stale sources.");
+        }
+      }catch{/* A failed background check does not replace visible state. */}
+    }
+    const interval=window.setInterval(sync,10000);
+    window.addEventListener("focus",sync);
+    return()=>{alive=false;window.clearInterval(interval);window.removeEventListener("focus",sync)};
+  },[user,docs,pending,working]);
   useEffect(()=>{bottom.current?.scrollIntoView({behavior:"smooth",block:"end"})},[messages,pending]);
   function login(u:User,m:string){setUser(u);setMode(m);setDocs([]);refresh().catch(e=>setError(errText(e)))}
   async function logout(){try{await api("/auth/logout",{method:"POST"});setUser(null);setDocs([]);setMessages([]);setSelected(null);setError("");setNotice("");setQuestion("");}catch(e){setError(errText(e))}}

@@ -1,0 +1,149 @@
+# DocuMind AI
+**Private document intelligence — a source-first RAG application.**
+
+Virallens Full Stack Engineer take-home: Chat With Your Documents. Built from scratch using TypeScript, Next.js, Tailwind CSS and Express. No ready-made document-chat product or template.
+
+## Quick start
+
+### Docker (recommended; one command)
+
+Install Docker Desktop / Docker Engine with Compose. From the repository root:
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:3000**. Register an account, upload a PDF, and ask a question. The first startup builds the image; subsequent starts reuse the database volume. Stop with Ctrl+C; `docker compose down` stops the service without deleting documents.
+
+**Enable actual generative RAG:** copy `.env.example` to `.env`, set your own OpenAI API key, and rerun `docker compose up --build`. The app uses `text-embedding-3-small` and `gpt-4o-mini` by default; both are configurable. API billing applies. Never commit your key. Upload/re-upload documents after switching embedding modes. In AI mode, extracted text (during ingestion), relevant retrieved passages, and questions are sent to the configured external AI provider. Upload only documents you are authorized to share with that provider; verify its retention terms.
+
+Without a key, the app starts in clearly labeled **local extractive mode**: a signed-in user can upload, search, inspect cited passages, replace and delete files without external calls. This uses deterministic hashed lexical vectors and returns relevant source text; it does **not** pretend to be a generative LLM. Use AI mode to evaluate full semantic RAG and natural-language synthesis.
+
+The Compose setup binds the web service to localhost; the Express server is not exposed publicly. For a production deployment, use an HTTPS reverse proxy, set `COOKIE_SECURE=true` and `PUBLIC_ORIGIN` to the exact HTTPS origin, and review all production risks below.
+
+### Run without Docker
+
+Requirements: Node.js 24+, npm, and Poppler's `pdftotext` on PATH. On Debian/Ubuntu install `poppler-utils`; on macOS use Homebrew `brew install poppler`; on Windows install Poppler and add its bin directory to PATH (or use Docker Desktop).
+
+```bash
+npm ci
+npm run build
+npm start
+```
+
+Open http://localhost:3000. For development use `npm run dev` after installing dependencies. The frontend runs on port 3000 and proxies same-origin requests to Express on port 4000. For local AI mode, export `OPENAI_API_KEY` into the shell before starting (PowerShell: `$env:OPENAI_API_KEY = "your-key"`; bash: `export OPENAI_API_KEY=...`). The API doesn't automatically load the root .env when running outside Compose. Set `DB_PATH` to change the SQLite file location.
+
+## Try the included sample
+
+1. Register a new account with any valid-format email and password of at least 10 characters.
+2. Upload `samples/employee-policy-v1.pdf` (fictional, two pages, table on page 1).
+3. Ask "What is the annual leave allowance?" Inspect the source; it should contain 24 days, page 1.
+4. Ask "What is the notice period?" Page 2 contains 30 days.
+5. Ask about quantum entanglement. The local test returns insufficient evidence.
+6. In the document sidebar, use Replace, select `employee-policy-v2.pdf`, and ask about annual leave again. It should now contain 28 days, with version 2.
+7. Delete the document. The document and indexed passages should be gone.
+8. Create a second account; no first-account documents should appear. The tests also attempt direct unauthorized API access.
+
+No pre-seeded accounts or fixed sample responses. The sample PDFs are optional; upload your own searchable PDFs.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A[Next.js / Tailwind workspace] -->|same-origin REST + session cookie| B[Express API]
+    B --> C[Authentication + owner authorization]
+    C --> D[PDF ingest / replace / delete]
+    C --> E[Question]
+    D --> F[Poppler layout-preserving page extraction]
+    F --> G[Bounded page-aware chunks]
+    G --> H[Embedding provider]
+    H --> I[(SQLite: owners, versions, chunks, vectors)]
+    E --> J[Question embedding]
+    J --> K[Owner + active model scoped cosine retrieval]
+    I --> K
+    K --> L[LLM with untrusted excerpts / local extractive fallback]
+    L --> M[Validate IDs and quotes + revision check]
+    M --> N[Answer with version, page, excerpt or refusal]
+```
+
+### Ingestion and retrieval
+
+- Validate the upload size, PDF magic bytes and filename. Poppler receives bytes on stdin, with no shell command construction. `pdftotext -layout` preserves reading order and approximate table columns; page breaks determine source pages. No permanent original-PDF copy is written.
+- Each chunk stays within one page; a two-line overlap helps preserve nearby context. Limit PDF size to 20 MB, 200 pages, 1,200 chunks per document and 3,000 per user.
+- Batch embeddings in groups of 64; store per-chunk vectors and the embedding model alongside document metadata. AI mode embeds the question and retrieves up to eight passages by cosine similarity. No-key mode uses hashed token vectors and positive lexical overlap to select a source passage.
+- Ask the LLM for short claims tied to retrieved chunk IDs and exact supporting excerpts. Validate every citation ID and quote against the actual retrieval set. If no evidence or invalid sources are returned, refuse. A matching quote is not a proof of entailment; the UI warns users to verify important answers.
+- All chat requests are independent. Conversation is held in the client only; no persistent answer history, no answer caching, and no full chat transcript sent to the LLM.
+
+### Privacy and lifecycle — the decision I would defend hardest
+
+**Owner scoping is enforced before retrieval, and replacement/deletion is atomic with answer invalidation.** Account ownership is part of the SQL retrieval predicate, not a client-side filter or an LLM instruction. Every document ID is independently checked against the authenticated user.
+
+A replacement is fully parsed and embedded before the transaction. If processing fails, the previous version survives. The transaction deletes old chunks, swaps metadata, inserts the new chunks, and increments a user revision. Delete removes the document row and cascades into its extracted text and vectors. Old versions are not retained. The revision is checked after slow embedding/generation calls, preventing an in-flight request from returning a stale answer after a concurrent mutation. The client clears chat when a mutation succeeds, and checks for other workspace changes every ten seconds and on focus. Other already-open tabs may show an answer briefly until the next check.
+
+Passwords use salted scrypt. Sessions are random opaque tokens stored only as hashes on the server, sent in HttpOnly SameSite=Strict cookies; expiry and logout are enforced server-side. Mutations reject foreign browser origins. API queries are parameterized and responses have no-store cache headers. Uploads and chat are rate-limited. No public document endpoint; browser text is rendered as text rather than raw HTML. The LLM has no tools, external capabilities, session credentials or access to the DB, and document excerpts are explicitly designated untrusted in its system prompt.
+
+### Why SQLite rather than PostgreSQL/pgvector?
+
+For a bounded single-instance take-home, SQLite + exact vector search gives a small operational footprint, simple atomic transactions, fewer failure modes, and a reviewer-friendly one-command start. No external database or vector service required. Exact scanning is O(chunks × embedding dimensions), with strict per-user limits; a larger deployment should use PostgreSQL/pgvector with indexed owner/version-aware retrieval, background processing, and measured search recall. The model and embedding provider are isolated behind an interface.
+
+### API summary
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | /api/health | Health and active mode |
+| POST | /api/auth/register | Create account/session |
+| POST | /api/auth/login | Authenticate |
+| POST | /api/auth/logout | Revoke session |
+| GET | /api/auth/me | Current user |
+| GET | /api/documents | List owned documents |
+| POST | /api/documents | Upload PDF (multipart file) |
+| PUT | /api/documents/:id | Replace owned PDF |
+| DELETE | /api/documents/:id | Permanently remove indexed data |
+| POST | /api/chat | Question and optional documentIds |
+
+## Tests and verification
+
+```bash
+npm test
+npm run build
+```
+
+The automated suite uses real HTTP requests against Express, real Poppler parsing of sample PDFs, isolated in-memory SQLite databases and deterministic providers. It verifies registration and password protection, cross-site request rejection, bad files, page/table extraction, retrieval and citation accuracy, other-account access, unknown-question refusal, failed/successful replacement, cascading delete, logout, invalid model citations, and an in-flight generation/deletion race.
+
+**Observed during implementation:** 12 automated tests passed; the production TypeScript/Next.js build passed; a production smoke test through the Next.js proxy created an account, uploaded a sample PDF and returned the correct page-1 excerpt (24 days). The environment had no Docker daemon or OpenAI key, so Compose and actual OpenAI responses were not independently exercised. Mock model tests validate the response contract, not live model quality. See `docs/AI_SETUP.md` for AI-assisted development and the caught errors.
+
+## Scope and trade-offs
+
+- **PDF only:** selectable-text PDFs including straightforward tables work. OCR for scans, complex multi-column layouts, merged cells, handwritten documents, encrypted PDFs and images are explicitly unsupported or may extract incorrectly. No claim of perfect structural table extraction.
+- **No original PDF storage:** indexed excerpts are enough for the MVP and simplify deletion. The reviewer can inspect quoted text and page number against the copy they uploaded. A future version could offer a protected original-file viewer with its own deletion contract.
+- **No chat history:** prioritizes deletion semantics over persistence and avoids storing sensitive derived answers; follow-up questions must be self-contained.
+- **No retained historical versions:** replacement discards previous text; old revisions cannot contaminate retrieval. If audit history is legally required, design a separate retention option.
+- **Bounded synchronous ingestion:** straightforward and predictable for the MVP; no worker queue, resumable uploads, antivirus integration, OCR pipeline or batch ingestion.
+- **No password reset, verified email, SSO, admin dashboard, billing or collaboration:** not essential to evaluate the requested flow. This is a demo-grade MVP, not a complete production identity system.
+- **No public deployment from this environment:** local one-command startup provided. Deployment would require credentials, HTTPS, resource isolation, storage policies and operational monitoring.
+
+## Biggest risks and next steps
+
+1. **False grounding:** a model can cite real text while drawing a false inference. Add claim-entailment verification and evaluation sets with unanswerable, conflicting, numerical and adversarial queries. Tune retrieval threshold/top-k using measured precision/recall; test real provider output.
+2. **Prompt injection:** untrusted PDFs can contain instructions. Data-only model prompts, no tools/credentials and citation validation limit impact; they do not solve semantic injection. Add adversarial regression evaluations and post-generation policy checks. Never treat document text as authority.
+3. **Third-party exposure:** AI mode sends private contents to OpenAI. Confirm appropriate contracts, retention settings and region requirements, or offer a customer-controlled/local model. API keys are environment-only.
+4. **Deletion and data residue:** SQLite secure_delete and cascading deletion remove live indexed data. There are no retained originals or persisted chats, but database/OS backups, filesystem snapshots, temporary memory, in-flight provider calls, provider retention and user screenshots cannot be retroactively erased by this application. Define deletion SLAs, backup expiry, and provider deletion contracts.
+5. **Parser/file denial of service:** sandbox PDF parsing with CPU/memory/time limits and no network, scan malicious files, and isolate workers. Current limits/timeouts reduce but do not eliminate resource abuse.
+6. **Scalability:** exact per-user vector scan and synchronous ingestion limit throughput. Add background jobs, transactional outbox, pgvector indexes, multi-instance distributed rate limits, tracing, encrypted storage and load tests.
+7. **Auth and isolation hardening:** use TLS, stronger identity lifecycle, per-user throttling, account deletion, at-rest encryption/key management, security review, deployment configuration (trusted proxy/origin), and audit logs that omit sensitive contents.
+
+## Repository map
+
+```
+api/src/        Express routes, SQLite, security, PDF extraction, RAG adapter
+api/test/       Real HTTP integration and RAG contract tests
+web/app/        Next.js app, responsive Tailwind/CSS design
+samples/        Fictional versioned test PDFs
+docs/           AI setup, demo script, reviewer notes
+Dockerfile      Single service build
+compose.yaml    One command startup with persistent volume
+```
+
+## AI assistance
+
+AI tools were used during development as the brief permits. Refer to `docs/AI_SETUP.md` and `docs/DEMO_SCRIPT.md`. The take-home owner should personally run, test, understand and adapt this repository, and describe AI use honestly. Do not claim to have manually written AI-generated code or run tests that were not run.
