@@ -1,0 +1,14 @@
+{
+  "name": "documind-ai",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": ["api","web"],
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w api\" \"npm run dev -w web\"",
+    "build": "npm run build -w api && npm run build -w web",
+    "test": "npm run test -w api",
+    "start": "concurrently -k -n api,web \"npm run start -w api\" \"npm run start -w web\""
+  },
+  "devDependencies": {"concurrently":"^9.1.2"},
+  "engines":{"node":">=24"}
+}
