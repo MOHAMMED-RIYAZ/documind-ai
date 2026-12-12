@@ -1,7 +1,18 @@
 # DocuMind AI
+
 **Private document intelligence — a source-first RAG application.**
 
 Virallens Full Stack Engineer take-home: Chat With Your Documents. Built from scratch using TypeScript, Next.js, Tailwind CSS and Express. No ready-made document-chat product or template.
+
+## Live Demo
+
+**Deployed URL:** https://documind-ai-6blq.onrender.com/
+
+The application is deployed on Render (Singapore) using Docker and Google Gemini. Register a fresh demo account, upload a searchable PDF, and ask a question.
+
+**Hosted demo limitations:** the free hosting tier may experience cold starts, and its ephemeral filesystem can lose SQLite accounts and document indexes when the service restarts or redeploys. Use fictional or non-sensitive documents only. For a persistent local database, use the Docker Compose option below. API usage is subject to the configured Gemini quota.
+
+Health endpoint: https://documind-ai-6blq.onrender.com/api/health
 
 ## Quick start
 
@@ -33,18 +44,17 @@ npm start
 
 Open http://localhost:3000. For development use `npm run dev` after installing dependencies. The frontend runs on port 3000 and proxies same-origin requests to Express on port 4000. Express loads the repository root `.env` using Node's built-in env-file flag; a shell environment variable takes precedence. The key is never included in frontend build-time configuration. Set `DB_PATH` to change the SQLite file location.
 
-### Windows PowerShell (existing project upgrade)
+### Windows PowerShell (local Gemini configuration)
 
-1. Stop the old app (Ctrl+C). Keep the old folder and database intact. Extract the updated ZIP to a new folder, then open its inner `documind-ai` folder in VS Code.
-2. If preserving accounts/documents, copy the old `api/data` directory into the new `api` folder while both servers are stopped. By default the SQLite DB is `api/data/documind.sqlite`; if you configured a different DB_PATH, back up and use that location instead. Never copy a database that is actively being written, or commit it.
-3. Run `node -v` (24+) and `pdftotext -v` (Poppler installed). Run the following from the repository root:
+1. Clone or download the repository and open its root folder in VS Code. Run `node -v` (24+) and `pdftotext -v` (Poppler installed).
+2. If you do not already have a `.env` file, run the following from the repository root. Otherwise, edit your existing `.env` rather than overwriting it:
 
 ```powershell
 Copy-Item .env.example .env
 notepad .env
 ```
 
-4. In Notepad, change these lines (paste your real key locally, not into chat):
+3. In Notepad, set these lines using your own Gemini key:
 
 ```env
 AI_PROVIDER=gemini
@@ -63,8 +73,8 @@ npm run build
 npm start
 ```
 
-5. Visit http://localhost:3000 and log in. In another terminal, `Invoke-RestMethod http://localhost:3000/api/health` should show mode `ai`. This checks configuration and server readiness, not actual API access. Upload a fictional PDF and ask a question to verify live generation.
-6. Previously indexed local/OpenAI documents are marked **re-upload needed**. Click the replacement icon next to each existing document and select the original PDF. This creates a new version using Gemini vectors and atomically removes old passages; if Gemini fails, the prior version stays intact. Incompatible selected documents cause a clear 409 error rather than mixing embeddings. For all-document chat, replace all incompatible documents first (or select a compatible one). No silent re-indexing occurs: choosing Gemini sends text to Google, so explicit upload/replacement is required.
+4. Visit http://localhost:3000 and log in. In another terminal, `Invoke-RestMethod http://localhost:3000/api/health` should show mode `ai`. This checks configuration and server readiness, not actual API access. Upload a fictional PDF and ask a question to verify live generation.
+5. Previously indexed local/OpenAI documents are marked **re-upload needed**. Click the replacement icon next to each existing document and select the original PDF. This creates a new version using Gemini vectors and atomically removes old passages; if Gemini fails, the prior version stays intact. Incompatible selected documents cause a clear 409 error rather than mixing embeddings. For all-document chat, replace all incompatible documents first (or select a compatible one). No silent re-indexing occurs: choosing Gemini sends text to Google, so explicit upload/replacement is required.
 
 **Privacy:** Gemini AI mode sends extracted PDF text to Google for embeddings and the question plus selected retrieved passages to Google for generation; it does not send all users' documents or credentials. Free-tier data may be used to improve Google's products, so use fictional/non-sensitive PDFs only and review [Gemini API terms](https://ai.google.dev/gemini-api/terms). Paid tiers have different data terms. Local mode is available for confidential documents; app deletion cannot erase data already sent to an external provider. In this version, the Gemini embedding model is intentionally pinned to gemini-embedding-001 to keep retrieval task types and dimensions consistent. The generation model can be configured. No API key or live API response is included in this repository.
 
@@ -96,7 +106,7 @@ flowchart TD
     G --> H[Embedding provider]
     H --> I[(SQLite: owners, versions, chunks, vectors)]
     E --> J[Question embedding]
-    J --> K[Owner + active model scoped cosine retrieval]
+    J --> K[Owner + active model scoped hybrid retrieval]
     I --> K
     K --> L[LLM with untrusted excerpts / local extractive fallback]
     L --> M[Validate IDs and quotes + revision check]
@@ -107,8 +117,8 @@ flowchart TD
 
 - Validate the upload size, PDF magic bytes and filename. Poppler receives bytes on stdin, with no shell command construction. `pdftotext -layout` preserves reading order and approximate table columns; page breaks determine source pages. No permanent original-PDF copy is written.
 - Each chunk stays within one page; a two-line overlap helps preserve nearby context. Limit PDF size to 20 MB, 200 pages, 1,200 chunks per document and 3,000 per user.
-- Batch embeddings (up to 16 requests for Gemini synchronous batchEmbedContents, up to 64 for OpenAI); store per-chunk vectors and the embedding model alongside document metadata. AI mode embeds the question and retrieves up to eight passages by cosine similarity. No-key mode uses hashed token vectors and positive lexical overlap to select a source passage.
-- Ask the LLM for short claims tied to retrieved chunk IDs and exact supporting excerpts. Validate every citation ID and quote against the actual retrieval set. If no evidence or invalid sources are returned, refuse. A matching quote is not a proof of entailment; the UI warns users to verify important answers.
+- Batch embeddings (up to 16 requests for Gemini synchronous batchEmbedContents, up to 64 for OpenAI); store per-chunk vectors and the embedding model alongside document metadata. AI mode embeds the question and retrieves up to ten passages using hybrid cosine similarity and lexical overlap for specific questions. No-key mode uses hashed token vectors and positive lexical overlap to select a source passage.
+- Ask the LLM for short claims tied to retrieved chunk IDs and exact supporting excerpts. Validate every citation ID and quote against the actual retrieval set. If no evidence supports an answer, refuse. Factual answers fail closed on invalid citations; summaries may retain verified claims with an explicit partial-summary label. A matching quote is not a proof of entailment; the UI warns users to verify important answers.
 - All chat requests are independent. Conversation is held in the client only; no persistent answer history, no answer caching, and no full chat transcript sent to the LLM.
 
 ### Privacy and lifecycle — the decision I would defend hardest
@@ -125,18 +135,18 @@ For a bounded single-instance take-home, SQLite + exact vector search gives a sm
 
 ### API summary
 
-| Method | Route | Purpose |
-|---|---|---|
-| GET | /api/health | Health and active mode |
-| POST | /api/auth/register | Create account/session |
-| POST | /api/auth/login | Authenticate |
-| POST | /api/auth/logout | Revoke session |
-| GET | /api/auth/me | Current user |
-| GET | /api/documents | List owned documents |
-| POST | /api/documents | Upload PDF (multipart file) |
-| PUT | /api/documents/:id | Replace owned PDF |
-| DELETE | /api/documents/:id | Permanently remove indexed data |
-| POST | /api/chat | Question and optional documentIds |
+| Method | Route              | Purpose                           |
+| ------ | ------------------ | --------------------------------- |
+| GET    | /api/health        | Health and active mode            |
+| POST   | /api/auth/register | Create account/session            |
+| POST   | /api/auth/login    | Authenticate                      |
+| POST   | /api/auth/logout   | Revoke session                    |
+| GET    | /api/auth/me       | Current user                      |
+| GET    | /api/documents     | List owned documents              |
+| POST   | /api/documents     | Upload PDF (multipart file)       |
+| PUT    | /api/documents/:id | Replace owned PDF                 |
+| DELETE | /api/documents/:id | Permanently remove indexed data   |
+| POST   | /api/chat          | Question and optional documentIds |
 
 ## Tests and verification
 
@@ -149,7 +159,7 @@ The automated suite uses real HTTP requests against Express, real Poppler parsin
 
 **Observed during original implementation:** 12 automated tests passed; the production TypeScript/Next.js build passed; a production smoke test through the Next.js proxy created an account, uploaded a sample PDF and returned the correct page-1 excerpt (24 days). The environment had no Docker daemon or OpenAI key, so Compose and actual OpenAI responses were not independently exercised. Mock model tests validate the response contract, not live model quality. See `docs/AI_SETUP.md` for AI-assisted development and the caught errors.
 
-**Gemini upgrade:** 17 automated tests passed, including five additional tests with mocked Google HTTP responses covering provider selection, retrieval task types, dimensions, generation JSON/citations, quota errors, and owner-scoped replacement of a legacy local document. The production build passed again. No live Gemini request or Docker run was performed; the user must verify live credentials, model availability and answer accuracy locally.
+**Gemini upgrade:** 17 automated tests passed, including five additional tests with mocked Google HTTP responses covering provider selection, retrieval task types, dimensions, generation JSON/citations, quota errors, and owner-scoped replacement of a legacy local document. The production build passed again. At that stage, live Gemini and Docker were not exercised in the original development environment. They were subsequently verified by the candidate on Windows and on the Render deployment, as described in Final Verification.
 
 ## Scope and trade-offs
 
@@ -159,7 +169,7 @@ The automated suite uses real HTTP requests against Express, real Poppler parsin
 - **No retained historical versions:** replacement discards previous text; old revisions cannot contaminate retrieval. If audit history is legally required, design a separate retention option.
 - **Bounded synchronous ingestion:** straightforward and predictable for the MVP; no worker queue, resumable uploads, antivirus integration, OCR pipeline or batch ingestion.
 - **No password reset, verified email, SSO, admin dashboard, billing or collaboration:** not essential to evaluate the requested flow. This is a demo-grade MVP, not a complete production identity system.
-- **No public deployment from this environment:** local one-command startup provided. Deployment would require credentials, HTTPS, resource isolation, storage policies and operational monitoring.
+- **Hosted demo, not production deployment:** Render provides an HTTPS demo; local Docker Compose provides persistent SQLite storage. The free hosted instance has ephemeral storage. Production would require durable storage, provider data agreements, resource isolation and operational monitoring.
 
 ## Biggest risks and next steps
 
@@ -185,7 +195,7 @@ compose.yaml    One command startup with persistent volume
 
 ## AI assistance
 
-AI tools were used during development as the brief permits. Refer to `docs/AI_SETUP.md` and `docs/DEMO_SCRIPT.md`. The take-home owner should personally run, test, understand and adapt this repository, and describe AI use honestly. Do not claim to have manually written AI-generated code or run tests that were not run.
+ChatGPT was used extensively to generate the initial implementation, security design, tests and documentation, and to assist with subsequent debugging and improvements. I configured the Gemini API, made local code changes with AI assistance, ran the automated tests, manually verified the application, pushed the repository and deployed it to Render. The [AI engineering record](docs/AI_SETUP.md) documents the main development prompts, observed AI-generated mistakes and how they were caught and corrected. See also the [demo script](docs/DEMO_SCRIPT.md).
 
 ### Browser verification
 
@@ -193,15 +203,15 @@ An actual Chromium session against the built application passed the full local-m
 
 ### Retrieval and reliability upgrade
 
-Broad summary and overview questions bypass a narrow similarity threshold: small selected documents receive all their indexed passages, while long selections receive distributed coverage bounded to 24,000 characters and 16 passages when sampling is needed. Specific questions combine cosine similarity and lexical overlap (top 10). This is a heuristic, not a comprehensive summary guarantee for large documents. The generation prompt explicitly separates languages from frameworks, markup and styling and requires verbatim evidence. Citations remain strictly validated; unsupported questions still refuse. Gemini retries temporary network/server errors once with a bounded timeout, never automatically retries quota/authentication errors. The Next.js proxy timeout allows bounded chat retries. Existing Gemini vectors remain compatible; no database migration or re-upload is needed for already Gemini-indexed documents. Regression tests use mocked API responses, not live inference. Verify summaries, skills classification, and refusal locally with non-sensitive documents. The original user's live test identified summary failures and a transient error; the exact live cause was not independently established.
+Broad summary and overview questions bypass a narrow similarity threshold: small selected documents receive all their indexed passages, while long selections receive distributed coverage bounded to 24,000 characters and 16 passages when sampling is needed. Specific questions combine cosine similarity and lexical overlap (top 10). This is a heuristic, not a comprehensive summary guarantee for large documents. The generation prompt explicitly separates languages from frameworks, markup and styling and requires verbatim evidence. Citations remain strictly validated; unsupported questions still refuse. Gemini retries temporary network/server errors once with a bounded timeout, never automatically retries quota/authentication errors. The Next.js proxy timeout allows bounded chat retries. Existing Gemini vectors remain compatible; no database migration or re-upload is needed for already Gemini-indexed documents. Regression tests use mocked API responses, not live inference. Subsequent manual tests with non-sensitive documents verified summaries, language classification and refusal behavior. Earlier live tests identified summary failures and a transient error; the precise upstream cause was not independently established.
 
 ### Dashboard summary shortcut
-The generic "Summarize the main points" shortcut is expanded into a more explicit evidence-grounded, up-to-five-point prompt. Summary answers can retain independently citation-validated claims when another claim has an invalid source; they are clearly marked partial. If none validate, the app refuses. Ordinary factual questions retain the original fail-closed policy. This does not prove entailment or guarantee every live model response. The two added mock regression tests bring the suite to 23 passing tests; the production build passed. Live shortcut behavior needs a local retest.
+
+The generic "Summarize the main points" shortcut is expanded into a more explicit evidence-grounded, up-to-five-point prompt. Summary answers can retain independently citation-validated claims when another claim has an invalid source; they are clearly marked partial. If none validate, the app refuses. Ordinary factual questions retain the original fail-closed policy. This does not prove entailment or guarantee every live model response. The two added mock regression tests bring the suite to 23 passing tests; the production build passed. The dashboard summary shortcut was subsequently verified in manual testing.
 
 ## Final Verification
 
-The final application was tested locally on Windows
-using Docker Desktop and Google Gemini.
+The final application was tested locally on Windows using Docker Desktop and Google Gemini. I also deployed it to Render and completed manual checks on the hosted application.
 
 - Automated tests: 23/23 passed.
 - Production frontend and backend build: passed.
@@ -213,7 +223,8 @@ using Docker Desktop and Google Gemini.
 - 12-page PDF with 96 table entries: tested.
 - Cross-page retrieval from pages 1 and 12: passed.
 - Embedded prompt injection: all 5 manual checks passed.
-- Unsupported questions: no fabricated factual answers observed.
+- Dashboard summary shortcut, language classification and greeting handling: verified.
+- Unsupported questions: no fabricated factual answers observed in the tested examples; citation validity alone does not establish factual entailment.
+- Render deployment: registration, PDF upload, live Gemini Q&A, citations, replacement, deletion and account isolation checked manually.
 
-These tests demonstrate the verified scenarios,
-not guaranteed accuracy or immunity to every attack.
+These tests demonstrate the verified scenarios, not guaranteed accuracy or immunity to every attack. Automated Gemini contract tests use mocks; manual live tests exercise the real provider. Hosted data persistence across restarts is not guaranteed on the free plan.
