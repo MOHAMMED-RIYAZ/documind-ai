@@ -197,3 +197,23 @@ Broad summary and overview questions bypass a narrow similarity threshold: small
 
 ### Dashboard summary shortcut
 The generic "Summarize the main points" shortcut is expanded into a more explicit evidence-grounded, up-to-five-point prompt. Summary answers can retain independently citation-validated claims when another claim has an invalid source; they are clearly marked partial. If none validate, the app refuses. Ordinary factual questions retain the original fail-closed policy. This does not prove entailment or guarantee every live model response. The two added mock regression tests bring the suite to 23 passing tests; the production build passed. Live shortcut behavior needs a local retest.
+
+## Final Verification
+
+The final application was tested locally on Windows
+using Docker Desktop and Google Gemini.
+
+- Automated tests: 23/23 passed.
+- Production frontend and backend build: passed.
+- Docker Compose: running and healthy.
+- Live Gemini generation and embeddings: verified.
+- User registration and authentication: verified.
+- Account-level document isolation: verified.
+- Document replacement and deletion: verified.
+- 12-page PDF with 96 table entries: tested.
+- Cross-page retrieval from pages 1 and 12: passed.
+- Embedded prompt injection: all 5 manual checks passed.
+- Unsupported questions: no fabricated factual answers observed.
+
+These tests demonstrate the verified scenarios,
+not guaranteed accuracy or immunity to every attack.
